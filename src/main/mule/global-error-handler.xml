@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+    xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <error-handler name="global-error-handler">
+    
+        <!-- APIKit / Validation Errors -->
+        <on-error-propagate type="APIKIT:BAD_REQUEST, VALIDATION:INVALID_BOOLEAN, VALIDATION:INVALID_NUMBER, VALIDATION:NULL, VALIDATION:BLANK_STRING, VALIDATION:INVALID_SIZE" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="400" doc:name="Set HTTP 400"/>
+            <set-variable variableName="errorCategory" value="VALIDATION" doc:name="Set VALIDATION Category"/>
+            <set-variable variableName="userMessage" value="The request failed validation. Please check your payload and parameters." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- Authentication Errors -->
+        <on-error-propagate type="APIKIT:UNAUTHORIZED, HTTP:UNAUTHORIZED" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="401" doc:name="Set HTTP 401"/>
+            <set-variable variableName="errorCategory" value="AUTHENTICATION" doc:name="Set AUTHENTICATION Category"/>
+            <set-variable variableName="userMessage" value="Missing or invalid authentication credentials." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+        
+        <!-- Not Found -->
+        <on-error-propagate type="APIKIT:NOT_FOUND, HTTP:NOT_FOUND" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="404" doc:name="Set HTTP 404"/>
+            <set-variable variableName="errorCategory" value="NOT_FOUND" doc:name="Set NOT_FOUND Category"/>
+            <set-variable variableName="userMessage" value="The requested resource could not be found." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- Method Not Allowed -->
+        <on-error-propagate type="APIKIT:METHOD_NOT_ALLOWED" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="405" doc:name="Set HTTP 405"/>
+            <set-variable variableName="errorCategory" value="VALIDATION" doc:name="Set VALIDATION Category"/>
+            <set-variable variableName="userMessage" value="The HTTP method is not allowed on this resource." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- Business Rule Exception -->
+        <on-error-propagate type="APP:BUSINESS" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="422" doc:name="Set HTTP 422"/>
+            <set-variable variableName="errorCategory" value="BUSINESS" doc:name="Set BUSINESS Category"/>
+            <set-variable variableName="userMessage" value="#[error.description default 'A business rule validation failed.']" doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- Downstream Connectivity/Timeouts -->
+        <on-error-propagate type="HTTP:TIMEOUT, HTTP:CONNECTIVITY" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="504" doc:name="Set HTTP 504"/>
+            <set-variable variableName="errorCategory" value="DOWNSTREAM_TIMEOUT" doc:name="Set DOWNSTREAM_TIMEOUT Category"/>
+            <set-variable variableName="userMessage" value="A downstream system timed out or rejected the connection." doc:name="Set User Message"/>
+            <set-variable variableName="isRetryable" value="true" doc:name="Set Retryable true"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+        
+        <!-- Downstream Functional Errors (propagated 500s) -->
+        <on-error-propagate type="HTTP:INTERNAL_SERVER_ERROR, HTTP:BAD_GATEWAY, HTTP:SERVICE_UNAVAILABLE" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="502" doc:name="Set HTTP 502"/>
+            <set-variable variableName="errorCategory" value="DOWNSTREAM_FUNCTIONAL" doc:name="Set DOWNSTREAM_FUNCTIONAL Category"/>
+            <set-variable variableName="userMessage" value="A downstream system returned an unexpected error." doc:name="Set User Message"/>
+            <set-variable variableName="isRetryable" value="true" doc:name="Set Retryable true"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- DataWeave Transformation Errors -->
+        <on-error-propagate type="EXPRESSION" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="500" doc:name="Set HTTP 500"/>
+            <set-variable variableName="errorCategory" value="TRANSFORMATION" doc:name="Set TRANSFORMATION Category"/>
+            <set-variable variableName="userMessage" value="An internal payload transformation failed." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+
+        <!-- Catch-All / Unexpected -->
+        <on-error-propagate type="ANY" enableNotifications="true" logException="true">
+            <set-variable variableName="httpStatus" value="500" doc:name="Set HTTP 500"/>
+            <set-variable variableName="errorCategory" value="UNEXPECTED" doc:name="Set UNEXPECTED Category"/>
+            <set-variable variableName="userMessage" value="An unexpected internal service error occurred." doc:name="Set User Message"/>
+            <flow-ref doc:name="Generate Canonical Response" name="global-prepare-error-response-subflow"/>
+        </on-error-propagate>
+    </error-handler>
+
+    <sub-flow name="global-prepare-error-response-subflow">
+        <!-- Dual-logging step: Log deeply for internal Splunk observability -->
+        <logger level="ERROR" doc:name="Operational Error Dump" message="#['Internal Error Encountered [$(vars.errorCategory default 'UNKNOWN')]: $(error.detailedDescription default error.description default "")]'"/>
+        
+        <!-- Generate the consumer safe payload -->
+        <ee:transform doc:name="Map Canonical Response">
+            <ee:message>
+                <ee:set-payload resource="dwl/canonical-error-response.dwl" />
+            </ee:message>
+        </ee:transform>
+    </sub-flow>
+</mule>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config">
+        <http:listener-connection host="0.0.0.0" port="8081" />
+    </http:listener-config>
+
+    <http:request-config name="HTTP_Request_configuration" doc:name="HTTP Request configuration">
+        <http:request-connection host="non-existent.backend.com" port="80" connectionIdleTimeout="3000"/>
+    </http:request-config>
+
+    <flow name="sample-api-main-flow" doc:name="Sample API Entry Point">
+        <http:listener doc:name="Listener" config-ref="HTTP_Listener_config" path="/api/*">
+            <http:error-response statusCode="#[vars.httpStatus default 500]">
+                <http:body><![CDATA[#[payload]]]></http:body>
+            </http:error-response>
+        </http:listener>
+        
+        <!-- Simulate correlation ID generation if missing -->
+        <set-variable variableName="correlationId" value="#[attributes.headers['x-correlation-id'] default uuid()]" doc:name="Set correlationId"/>
+        <logger level="INFO" doc:name="Log Inbound" message="Received request on #[attributes.requestPath]"/>
+
+        <choice doc:name="Route By Action">
+            <when expression="#[attributes.requestPath == '/api/validate']">
+                <!-- Simulate a Validation error being thrown manually or by APIKit -->
+                <raise-error doc:name="Raise Validation Failure" type="APIKIT:BAD_REQUEST" description="The payload does not conform to the RAML specification."/>
+            </when>
+            
+            <when expression="#[attributes.requestPath == '/api/business']">
+                <!-- Simulate a custom Business logic failure -->
+                <set-variable variableName="customErrorCode" value="BUS-422-005" doc:name="Set Custom Error Code"/>
+                <raise-error doc:name="Raise Business Rule Exception" type="APP:BUSINESS" description="The user account does not have sufficient funds for this transaction."/>
+            </when>
+            
+            <when expression="#[attributes.requestPath == '/api/timeout']">
+                <set-variable variableName="downstreamSystem" value="EXTERNAL_PAYMENT_GATEWAY" doc:name="Set Downstream Target"/>
+                <!-- Attempt to invoke a fake backend to cause a true HTTP:CONNECTIVITY or HTTP:TIMEOUT error -->
+                <http:request method="GET" doc:name="Call Fake Backend" config-ref="HTTP_Request_configuration" path="/process" responseTimeout="2000"/>
+            </when>
+
+            <when expression="#[attributes.requestPath == '/api/dataweave-crash']">
+                <!-- Force a DataWeave EXPRESSION error to simulate a code bug -->
+                <ee:transform doc:name="Force DW Crash">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+                        output application/json
+                        ---
+                        payload.doesNotExist.field[99] / 0]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            
+            <otherwise>
+                <set-payload value='{"status": "Success", "message": "No errors triggered."}' doc:name="Default Response"/>
+            </otherwise>
+        </choice>
+        
+        <!-- Apply Global Error Handler -->
+        <error-handler ref="global-error-handler" />
+    </flow>
+</mule>

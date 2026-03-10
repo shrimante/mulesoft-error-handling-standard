@@ -1,0 +1,9 @@
+app:
+  name: "mulesoft-error-handling-sample-api"
+  layer: "Experience" # Can be System, Process, or Experience
+  environment: "dev"
+
+error:
+  # In production, set this to false to hide payload/stack trace specifics from the caller
+  expose-internal-details-externally: "true"
+  support-contact: "helpdesk@enterprise.com"
